@@ -1,0 +1,14 @@
+[Unit]
+Description=Opera VPN Proxy Service (Americas)
+After=network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/opera-proxy-am
+ExecStart=/usr/local/bin/opera-proxy -bind-address 127.0.0.1:18081 -country AM -server-selection fastest
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

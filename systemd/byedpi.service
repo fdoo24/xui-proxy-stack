@@ -1,0 +1,14 @@
+[Unit]
+Description=ByeDPI SOCKS5 Proxy (port 12800)
+After=network.target
+
+[Service]
+Type=simple
+User=nobody
+AmbientCapabilities=CAP_NET_RAW
+ExecStart=/usr/local/bin/ciadpi --ip 127.0.0.1 --port 12800 -c 512 -Ku -a5 -An -H:"youtube.com googlevideo.com ggpht.com ytimg.com googleapis.com googleusercontent.com cloudflare.com cloudflare.dev workers.dev nhacmp3youtube.com" -L 3 -b 65536 -o1 -s1+s -s2+s -s5+s -r-5+se
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

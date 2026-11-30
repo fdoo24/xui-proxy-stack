@@ -1,0 +1,7 @@
+[Unit]
+Description=VPN Watchdog (ByeDPI, WARP, Opera Proxy, 3X-UI)
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/vpn-watchdog/watchdog.py

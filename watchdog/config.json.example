@@ -1,0 +1,27 @@
+{
+  "byedpi": {
+    "enabled": true,
+    "service": "byedpi.service",
+    "port": 12800,
+    "test_port": 12801
+  },
+  "warp": {
+    "enabled": true,
+    "service": "warpscout-socks.service",
+    "port": 12802,
+    "proto": "awg",
+    "account_file": "/root/warpscout-account.json"
+  },
+  "opera": {
+    "enabled": true,
+    "services": [
+      {"service": "opera-proxy.service", "port": 18080, "region": "EU"},
+      {"service": "opera-proxy-am.service", "port": 18081, "region": "AM"}
+    ]
+  },
+  "xui": {
+    "enabled": true,
+    "db_path": "/etc/x-ui/x-ui.db",
+    "config_path": "/usr/local/x-ui/bin/config.json"
+  }
+}

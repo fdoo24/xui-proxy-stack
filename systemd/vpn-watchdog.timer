@@ -1,0 +1,10 @@
+[Unit]
+Description=Run VPN Watchdog every 3 minutes
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=3min
+Unit=vpn-watchdog.service
+
+[Install]
+WantedBy=timers.target
