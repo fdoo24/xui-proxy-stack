@@ -10,18 +10,20 @@ WITH_OPERA_EU=false
 WITH_OPERA_AM=false
 ENABLE_SNIFFING=false
 ENABLE_WATCHDOG=false
+ADD_UDP_RULES=false
 WARP_PROTO="awg"
 
 usage() {
   cat <<EOF
 Usage: $0 [options]
-  --profile ru         Enable ByeDPI + WARP (AWG) + Opera EU/AM + Watchdog
-  --profile foreign    Enable WARP (WG) + Sniffing + Watchdog
+  --profile ru         Enable ByeDPI + WARP (AWG) + Opera EU/AM + Watchdog + UDP/DNS rules
+  --profile foreign    Enable WARP (WG) + Sniffing + Watchdog + UDP/DNS rules
   --with-byedpi        Install ByeDPI on 127.0.0.1:12800
-  --with-warp          Install Warpscout on 127.0.0.1:12802
+  --with-warp          Install Warpscout on 127.0.0.1:12802 (implies --add-udp-rules)
   --with-opera-eu      Install Opera Proxy EU on 127.0.0.1:18080
   --with-opera-am      Install Opera Proxy AM on 127.0.0.1:18081
   --enable-sniffing    Enable sniffing on all 3X-UI inbounds
+  --add-udp-rules      Add DNS (53->direct), QUIC (udp/443->blocked), and fallback UDP (udp->direct) rules
   --enable-watchdog    Install vpn-watchdog.py + 3-min systemd timer
 EOF
 }
@@ -49,20 +51,21 @@ while [[ $# -gt 0 ]]; do
     --profile)
       case "${2:-}" in
         ru)
-          WITH_BYEDPI=true; WITH_WARP=true; WITH_OPERA_EU=true; WITH_OPERA_AM=true; ENABLE_WATCHDOG=true; WARP_PROTO="awg"
+          WITH_BYEDPI=true; WITH_WARP=true; ADD_UDP_RULES=true; WITH_OPERA_EU=true; WITH_OPERA_AM=true; ENABLE_WATCHDOG=true; WARP_PROTO="awg"
           ;;
         foreign)
-          WITH_WARP=true; ENABLE_SNIFFING=true; ENABLE_WATCHDOG=true; WARP_PROTO="wg"
+          WITH_WARP=true; ADD_UDP_RULES=true; ENABLE_SNIFFING=true; ENABLE_WATCHDOG=true; WARP_PROTO="wg"
           ;;
         *) echo "Неизвестный профиль: ${2:-}"; exit 1 ;;
       esac
       shift 2
       ;;
     --with-byedpi) WITH_BYEDPI=true; shift ;;
-    --with-warp) WITH_WARP=true; shift ;;
+    --with-warp) WITH_WARP=true; ADD_UDP_RULES=true; shift ;;
     --with-opera-eu) WITH_OPERA_EU=true; shift ;;
     --with-opera-am) WITH_OPERA_AM=true; shift ;;
     --enable-sniffing) ENABLE_SNIFFING=true; shift ;;
+    --add-udp-rules) ADD_UDP_RULES=true; shift ;;
     --enable-watchdog) ENABLE_WATCHDOG=true; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Неизвестный флаг: $1"; usage; exit 1 ;;
@@ -184,6 +187,7 @@ XUI_ARGS=()
 [[ "$WITH_OPERA_EU" == true ]] && XUI_ARGS+=(--add-opera-eu)
 [[ "$WITH_OPERA_AM" == true ]] && XUI_ARGS+=(--add-opera-am)
 [[ "$ENABLE_SNIFFING" == true ]] && XUI_ARGS+=(--enable-sniffing)
+[[ "$ADD_UDP_RULES" == true ]] && XUI_ARGS+=(--add-udp-rules)
 
 if [[ ${#XUI_ARGS[@]} -gt 0 ]]; then
   fetch_repo_file "scripts/configure_xui.py" /tmp/configure_xui.py

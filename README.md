@@ -40,7 +40,25 @@ curl -fsSL https://raw.githubusercontent.com/fdoo24/xui-proxy-stack/main/install
 * `--with-opera-eu` — установить `opera-proxy` и запустить EU на `127.0.0.1:18080` + outbound `opera-eu`
 * `--with-opera-am` — установить `opera-proxy` и запустить AM (Америка) на `127.0.0.1:18081` + outbound `opera-am`
 * `--enable-sniffing` — включить `sniffing` (`http`, `tls`, `quic`, `fakedns`) на всех пользовательских инбаундах 3X-UI
+* `--add-udp-rules` — добавить правила для корректной работы `warpscout` SOCKS5 как основного выхода (`port 53 -> direct`, `udp/443 -> blocked`, остальной `udp -> direct`; включается автоматически при `--with-warp`)
 * `--enable-watchdog` — установить `/opt/vpn-watchdog/watchdog.py` и таймер `vpn-watchdog.timer`
+
+---
+
+## Рекомендуемый порядок правил маршрутизации в 3X-UI
+
+Если вы используете **`warp-awg-fast` (`127.0.0.1:12802`)** как **первый (основной) outbound**, важно соблюдать порядок правил сверху вниз (так как `warpscout socks` работает по TCP и не пробрасывает UDP):
+
+1. `api` → `api` *(системное правило, всегда первое)*
+2. *(Если используете внешний Умный DNS, например `smart-dns-server`)*:
+   * `domain:<ваш_домен_dns>` → `direct`
+   * `<IP_DNS_сервера>/32` → `direct`
+   * *(На самом сервере AdGuard Home не забудьте добавить IP вашего VPN-сервера в `allowed_clients`)*
+3. `port: 53` (`tcp,udp`) → `direct` *(чтобы DNS-запросы клиентов не упирались в SOCKS5 `12802`)*
+4. Спец-правила: `YouTube` → `byeDPI`, `.ru` / РФ → `direct`, `Gemini` / `Telegram` → нужные зарубежные `outbounds`
+5. `network: udp`, `port: 443` → `blocked` *(блокировка QUIC для зарубежных сайтов, чтобы браузеры мгновенно шли по TCP через WARP)*
+6. `geoip:private`, `bittorrent` → `blocked`
+7. **Самым последним правилом внизу:** `network: udp` (порт пустой) → `direct` *(чтобы звонки и игры по UDP шли напрямую, а не в `12802`)*
 
 ---
 

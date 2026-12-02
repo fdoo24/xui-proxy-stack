@@ -16,6 +16,7 @@ def main():
     parser.add_argument("--add-opera-eu", action="store_true", help="Add opera-eu http outbound (127.0.0.1:18080)")
     parser.add_argument("--add-opera-am", action="store_true", help="Add opera-am http outbound (127.0.0.1:18081)")
     parser.add_argument("--enable-sniffing", action="store_true", help="Enable sniffing on all user inbounds")
+    parser.add_argument("--add-udp-rules", action="store_true", help="Add DNS (53->direct), QUIC (udp/443->blocked), and fallback UDP (udp->direct) rules for warpscout SOCKS5")
     args = parser.parse_args()
 
     if not os.path.exists(args.db):
@@ -73,7 +74,7 @@ def main():
             "settings": {"servers": [{"address": "127.0.0.1", "port": 18081}]},
         })
 
-    if to_add:
+    if to_add or args.add_udp_rules:
         cur.execute("SELECT value FROM settings WHERE key = 'xrayTemplateConfig'")
         row = cur.fetchone()
         if not row:
@@ -81,20 +82,55 @@ def main():
             conn.close()
             sys.exit(1)
         tpl = json.loads(row[0])
-        outbounds = tpl.get("outbounds", [])
-        existing_tags = {o.get("tag") for o in outbounds}
-        added_tags = []
-        for ob in to_add:
-            if ob["tag"] not in existing_tags:
-                outbounds.append(ob)
-                existing_tags.add(ob["tag"])
-                added_tags.append(ob["tag"])
-        tpl["outbounds"] = outbounds
+        if to_add:
+            outbounds = tpl.get("outbounds", [])
+            existing_tags = {o.get("tag") for o in outbounds}
+            added_tags = []
+            for ob in to_add:
+                if ob["tag"] not in existing_tags:
+                    outbounds.append(ob)
+                    existing_tags.add(ob["tag"])
+                    added_tags.append(ob["tag"])
+            tpl["outbounds"] = outbounds
+            print(f"[xui] Added outbounds: {added_tags if added_tags else 'none (already present)'}")
+
+        if args.add_udp_rules:
+            rules = tpl.get("routing", {}).get("rules", [])
+            has_dns53 = any(r.get("port") == "53" and r.get("outboundTag") == "direct" for r in rules)
+            has_quic = any(r.get("network") == "udp" and r.get("port") == "443" and r.get("outboundTag") == "blocked" for r in rules)
+            has_udp_fallback = any(r.get("network") == "udp" and not r.get("port") and r.get("outboundTag") == "direct" for r in rules)
+
+            if not has_dns53:
+                idx = 1 if (rules and rules[0].get("outboundTag") == "api") else 0
+                rules.insert(idx, {
+                    "type": "field",
+                    "enabled": True,
+                    "network": "tcp,udp",
+                    "port": "53",
+                    "outboundTag": "direct",
+                })
+            if not has_quic:
+                rules.append({
+                    "type": "field",
+                    "enabled": True,
+                    "network": "udp",
+                    "port": "443",
+                    "outboundTag": "blocked",
+                })
+            if not has_udp_fallback:
+                rules.append({
+                    "type": "field",
+                    "enabled": True,
+                    "network": "udp",
+                    "outboundTag": "direct",
+                })
+            tpl.setdefault("routing", {})["rules"] = rules
+            print("[xui] Ensured DNS (53->direct), QUIC (udp/443->blocked), and fallback UDP (udp->direct) rules.")
+
         cur.execute(
             "UPDATE settings SET value = ? WHERE key = 'xrayTemplateConfig'",
             (json.dumps(tpl, ensure_ascii=False, indent=2),),
         )
-        print(f"[xui] Added outbounds: {added_tags if added_tags else 'none (already present)'}")
 
     conn.commit()
     conn.close()
