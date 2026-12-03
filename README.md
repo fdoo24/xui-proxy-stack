@@ -24,11 +24,13 @@ curl -fsSL https://raw.githubusercontent.com/fdoo24/xui-proxy-stack/main/install
 
 Или с явным выбором профиля без интерактивного меню:
 
+**Профиль для РФ-сервера** (ByeDPI + WARP AWG + Opera EU/AM + Watchdog):
 ```bash
-# Профиль для РФ-сервера (ByeDPI + WARP AWG + Opera EU/AM + Watchdog)
 curl -fsSL https://raw.githubusercontent.com/fdoo24/xui-proxy-stack/main/install.sh | sudo bash -s -- --profile ru
+```
 
-# Профиль для зарубежного сервера (Warpscout + Sniffing на инбаундах + Watchdog)
+**Профиль для зарубежного сервера** (Warpscout + Sniffing на инбаундах + Watchdog):
+```bash
 curl -fsSL https://raw.githubusercontent.com/fdoo24/xui-proxy-stack/main/install.sh | sudo bash -s -- --profile foreign
 ```
 
