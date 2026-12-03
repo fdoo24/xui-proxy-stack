@@ -78,13 +78,36 @@ if [[ $EUID -ne 0 ]]; then
   exit 1
 fi
 
-if [[ ! -f /etc/x-ui/x-ui.db ]] || ! systemctl list-unit-files | grep -q '^x-ui\.service'; then
-  echo "Ошибка: панель 3X-UI не обнаружена (/etc/x-ui/x-ui.db или x-ui.service отсутствует)." >&2
+XUI_DB=""
+for candidate in /etc/x-ui/x-ui.db /etc/3x-ui/x-ui.db /opt/3x-ui/db/x-ui.db; do
+  if [[ -f "$candidate" ]]; then
+    XUI_DB="$candidate"
+    break
+  fi
+done
+if [[ -z "$XUI_DB" ]]; then
+  XUI_DB="$(find /etc /opt /usr/local /root -maxdepth 4 -name 'x-ui.db' 2>/dev/null | head -n 1 || true)"
+fi
+
+XUI_SERVICE=""
+XUI_CONTAINER=""
+for svc in x-ui 3x-ui; do
+  if [[ -f "/etc/systemd/system/${svc}.service" ]] || [[ -f "/lib/systemd/system/${svc}.service" ]] || systemctl status "$svc" >/dev/null 2>&1; then
+    XUI_SERVICE="$svc"
+    break
+  fi
+done
+if [[ -z "$XUI_SERVICE" ]] && command -v docker >/dev/null 2>&1; then
+  XUI_CONTAINER="$(docker ps --format '{{.Names}}' 2>/dev/null | grep -iE 'x-ui|3x-ui' | head -n 1 || true)"
+fi
+
+if [[ -z "$XUI_DB" ]] || ([[ -z "$XUI_SERVICE" ]] && [[ -z "$XUI_CONTAINER" ]]); then
+  echo "Ошибка: панель 3X-UI не обнаружена (db='${XUI_DB:-нет}', service='${XUI_SERVICE:-нет}', docker='${XUI_CONTAINER:-нет}')." >&2
   echo "Сначала установите 3X-UI, а затем запустите этот скрипт." >&2
   exit 1
 fi
 
-echo "[preflight] 3X-UI обнаружена. Проверка зависимостей..."
+echo "[preflight] 3X-UI обнаружена (db=$XUI_DB, target=${XUI_SERVICE:-docker:$XUI_CONTAINER}). Проверка зависимостей..."
 for cmd in curl python3 sqlite3 tar systemctl; do
   if ! command -v "$cmd" >/dev/null 2>&1; then
     apt-get update -qq && apt-get install -y -qq curl python3 sqlite3 tar psmisc
@@ -191,9 +214,13 @@ XUI_ARGS=()
 
 if [[ ${#XUI_ARGS[@]} -gt 0 ]]; then
   fetch_repo_file "scripts/configure_xui.py" /tmp/configure_xui.py
-  python3 /tmp/configure_xui.py "${XUI_ARGS[@]}"
+  python3 /tmp/configure_xui.py --db "$XUI_DB" "${XUI_ARGS[@]}"
   rm -f /tmp/configure_xui.py
-  systemctl restart x-ui
+  if [[ -n "$XUI_SERVICE" ]]; then
+    systemctl restart "$XUI_SERVICE"
+  elif [[ -n "$XUI_CONTAINER" ]]; then
+    docker restart "$XUI_CONTAINER"
+  fi
 fi
 
 # 6. Watchdog
@@ -215,7 +242,7 @@ cfg = {
             *([{'service': 'opera-proxy-am.service', 'port': 18081, 'region': 'AM'}] if '$WITH_OPERA_AM' == 'true' else [])
         ]
     },
-    'xui': {'enabled': True, 'db_path': '/etc/x-ui/x-ui.db', 'config_path': '/usr/local/x-ui/bin/config.json'}
+    'xui': {'enabled': '$XUI_SERVICE' != '', 'db_path': '$XUI_DB', 'config_path': '/usr/local/x-ui/bin/config.json'}
 }
 with open('/opt/vpn-watchdog/config.json', 'w') as f:
     json.dump(cfg, f, indent=2)
@@ -231,7 +258,8 @@ fi
 
 echo ""
 echo "=== Установка завершена ==="
-systemctl is-active x-ui || true
+[[ -n "$XUI_SERVICE" ]] && echo "$XUI_SERVICE: $(systemctl is-active "$XUI_SERVICE" || true)"
+[[ -n "$XUI_CONTAINER" ]] && echo "docker ($XUI_CONTAINER): $(docker inspect -f '{{.State.Status}}' "$XUI_CONTAINER" 2>/dev/null || true)"
 [[ "$WITH_BYEDPI" == true ]] && echo "byedpi (12800): $(systemctl is-active byedpi.service)"
 [[ "$WITH_WARP" == true ]] && echo "warpscout-socks (12802): $(systemctl is-active warpscout-socks.service)"
 [[ "$WITH_OPERA_EU" == true ]] && echo "opera-proxy EU (18080): $(systemctl is-active opera-proxy.service)"
