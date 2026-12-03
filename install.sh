@@ -12,12 +12,24 @@ ENABLE_SNIFFING=false
 ENABLE_WATCHDOG=false
 ADD_UDP_RULES=false
 WARP_PROTO="awg"
+XUI_MODE="auto"   # auto | only-outbounds | none
+PROFILE_NAME="custom"
+BEST_EP=""
+
+GREEN='\033[0;32m'
+RED='\033[0;31m'
+YELLOW='\033[1;33m'
+CYAN='\033[0;36m'
+BOLD='\033[1m'
+NC='\033[0m'
 
 usage() {
   cat <<EOF
 Usage: $0 [options]
   --profile ru         Enable ByeDPI + WARP (AWG) + Opera EU/AM + Watchdog + UDP/DNS rules
   --profile foreign    Enable WARP (WG) + Sniffing + Watchdog + UDP/DNS rules
+  --only-outbounds     Add only Outbounds to 3X-UI (do not touch routing rules or sniffing)
+  --no-xui             Do not modify 3X-UI database at all (install services + watchdog only)
   --with-byedpi        Install ByeDPI on 127.0.0.1:12800
   --with-warp          Install Warpscout on 127.0.0.1:12802 (implies --add-udp-rules)
   --with-opera-eu      Install Opera Proxy EU on 127.0.0.1:18080
@@ -29,18 +41,43 @@ EOF
 }
 
 if [[ $# -eq 0 ]]; then
-  if [[ -t 0 ]]; then
-    echo "Выберите профиль установки:"
-    echo "  1) РФ-сервер (ByeDPI + WARP AWG + Opera EU/AM + Watchdog)"
-    echo "  2) Зарубежный сервер (WARP WG + Sniffing + Watchdog)"
-    read -rp "Введите номер [1-2]: " choice
+  if [[ -e /dev/tty ]]; then
+    echo -e "${BOLD}=== Настройка установки xui-proxy-stack ===${NC}"
+    echo "1) Выберите профиль служб:"
+    echo "   1) РФ-сервер (ByeDPI + WARP AWG + Opera EU/AM + Watchdog)"
+    echo "   2) Зарубежный сервер (WARP WG + Watchdog)"
+    echo "   3) Только vpn-watchdog (если службы уже установлены)"
+    read -rp "Введите номер [1-3]: " choice < /dev/tty
     case "$choice" in
-      1) set -- --profile ru ;;
-      2) set -- --profile foreign ;;
+      1)
+        PROFILE_NAME="ru"
+        WITH_BYEDPI=true; WITH_WARP=true; ADD_UDP_RULES=true; WITH_OPERA_EU=true; WITH_OPERA_AM=true; ENABLE_WATCHDOG=true; WARP_PROTO="awg"
+        ;;
+      2)
+        PROFILE_NAME="foreign"
+        WITH_WARP=true; ADD_UDP_RULES=true; ENABLE_SNIFFING=true; ENABLE_WATCHDOG=true; WARP_PROTO="wg"
+        ;;
+      3)
+        PROFILE_NAME="watchdog-only"
+        ENABLE_WATCHDOG=true
+        ;;
+      *) echo "Отмена."; exit 1 ;;
+    esac
+
+    echo ""
+    echo "2) Что делать с базой 3X-UI (x-ui.db)?"
+    echo "   1) Всё автоматически (добавить Outbounds + Sniffing + правила UDP/DNS)"
+    echo "   2) Только Outbounds (не трогать текущие правила маршрутизации и Sniffing)"
+    echo "   3) Не трогать 3X-UI (поставить только службы, в панель добавлю вручную)"
+    read -rp "Введите номер [1-3]: " xui_choice < /dev/tty
+    case "$xui_choice" in
+      1) XUI_MODE="auto" ;;
+      2) XUI_MODE="only-outbounds" ;;
+      3) XUI_MODE="none" ;;
       *) echo "Отмена."; exit 1 ;;
     esac
   else
-    echo "Не переданы флаги (используйте --profile ru или --profile foreign)."
+    echo "Не переданы флаги и нет интерактивного терминала (используйте --profile ru или --profile foreign)."
     usage
     exit 1
   fi
@@ -49,7 +86,8 @@ fi
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --profile)
-      case "${2:-}" in
+      PROFILE_NAME="${2:-}"
+      case "$PROFILE_NAME" in
         ru)
           WITH_BYEDPI=true; WITH_WARP=true; ADD_UDP_RULES=true; WITH_OPERA_EU=true; WITH_OPERA_AM=true; ENABLE_WATCHDOG=true; WARP_PROTO="awg"
           ;;
@@ -60,6 +98,8 @@ while [[ $# -gt 0 ]]; do
       esac
       shift 2
       ;;
+    --only-outbounds) XUI_MODE="only-outbounds"; shift ;;
+    --no-xui) XUI_MODE="none"; shift ;;
     --with-byedpi) WITH_BYEDPI=true; shift ;;
     --with-warp) WITH_WARP=true; ADD_UDP_RULES=true; shift ;;
     --with-opera-eu) WITH_OPERA_EU=true; shift ;;
@@ -107,7 +147,7 @@ if [[ -z "$XUI_DB" ]] || ([[ -z "$XUI_SERVICE" ]] && [[ -z "$XUI_CONTAINER" ]]);
   exit 1
 fi
 
-echo "[preflight] 3X-UI обнаружена (db=$XUI_DB, target=${XUI_SERVICE:-docker:$XUI_CONTAINER}). Проверка зависимостей..."
+echo -e "${CYAN}[preflight]${NC} 3X-UI обнаружена (db=${XUI_DB}, target=${XUI_SERVICE:-docker:$XUI_CONTAINER}). Проверка зависимостей..."
 for cmd in curl python3 sqlite3 tar systemctl; do
   if ! command -v "$cmd" >/dev/null 2>&1; then
     apt-get update -qq && apt-get install -y -qq curl python3 sqlite3 tar psmisc
@@ -134,7 +174,7 @@ fetch_repo_file() {
 
 # 2. ByeDPI
 if [[ "$WITH_BYEDPI" == true ]]; then
-  echo "[byedpi] Установка ciadpi..."
+  echo -e "${CYAN}[byedpi]${NC} Установка ciadpi..."
   BYEDPI_URL=$(curl -fsSL https://api.github.com/repos/hufrea/byedpi/releases/latest | grep -oE "https://[^\"]+${ARCH}[^\"]*\.tar\.gz" | head -n 1)
   if [[ -n "$BYEDPI_URL" ]]; then
     curl -fsSL "$BYEDPI_URL" -o /tmp/byedpi.tar.gz
@@ -151,7 +191,7 @@ fi
 
 # 3. Warpscout
 if [[ "$WITH_WARP" == true ]]; then
-  echo "[warp] Установка warpscout..."
+  echo -e "${CYAN}[warp]${NC} Установка warpscout..."
   if [[ ! -x /usr/local/bin/warpscout ]]; then
     curl -fsSL https://raw.githubusercontent.com/vernette/warpscout/master/install.sh | sh
     if [[ -x /root/.local/bin/warpscout ]] && [[ ! -e /usr/local/bin/warpscout ]]; then
@@ -161,9 +201,9 @@ if [[ "$WITH_WARP" == true ]]; then
   if [[ ! -f /root/warpscout-account.json ]]; then
     /usr/local/bin/warpscout register -a /root/warpscout-account.json
   fi
-  echo "[warp] Поиск ближайшего и самого быстрого эндпоинта (${WARP_PROTO})..."
+  echo -e "${CYAN}[warp]${NC} Поиск ближайшего и самого быстрого эндпоинта (${WARP_PROTO})..."
   BEST_EP=$(/usr/local/bin/warpscout scan -p "$WARP_PROTO" -P -plain -best -no-report -a /root/warpscout-account.json | tail -n 1 | tr -d '[:space:]')
-  echo "[warp] Лучший эндпоинт: ${BEST_EP}"
+  echo -e "${CYAN}[warp]${NC} Лучший эндпоинт: ${BEST_EP}"
   cat <<EOF >/etc/systemd/system/warpscout-socks.service
 [Unit]
 Description=Warpscout SOCKS5 Proxy (Cloudflare ${WARP_PROTO^^} Port 12802)
@@ -184,7 +224,7 @@ fi
 
 # 4. Opera Proxy
 if [[ "$WITH_OPERA_EU" == true ]] || [[ "$WITH_OPERA_AM" == true ]]; then
-  echo "[opera] Установка последнего opera-proxy..."
+  echo -e "${CYAN}[opera]${NC} Установка последнего opera-proxy..."
   OPERA_URL=$(curl -fsSL https://api.github.com/repos/Alexey71/opera-proxy/releases/latest | grep -oE "https://[^\"]+opera-proxy\.linux-${GO_ARCH}" | head -n 1)
   curl -fsSL "$OPERA_URL" -o /usr/local/bin/opera-proxy
   chmod +x /usr/local/bin/opera-proxy
@@ -204,28 +244,36 @@ if [[ "$WITH_OPERA_EU" == true ]] || [[ "$WITH_OPERA_AM" == true ]]; then
 fi
 
 # 5. Configure 3X-UI
-XUI_ARGS=()
-[[ "$WITH_BYEDPI" == true ]] && XUI_ARGS+=(--add-byedpi)
-[[ "$WITH_WARP" == true ]] && XUI_ARGS+=(--add-warp)
-[[ "$WITH_OPERA_EU" == true ]] && XUI_ARGS+=(--add-opera-eu)
-[[ "$WITH_OPERA_AM" == true ]] && XUI_ARGS+=(--add-opera-am)
-[[ "$ENABLE_SNIFFING" == true ]] && XUI_ARGS+=(--enable-sniffing)
-[[ "$ADD_UDP_RULES" == true ]] && XUI_ARGS+=(--add-udp-rules)
-
-if [[ ${#XUI_ARGS[@]} -gt 0 ]]; then
-  fetch_repo_file "scripts/configure_xui.py" /tmp/configure_xui.py
-  python3 /tmp/configure_xui.py --db "$XUI_DB" "${XUI_ARGS[@]}"
-  rm -f /tmp/configure_xui.py
-  if [[ -n "$XUI_SERVICE" ]]; then
-    systemctl restart "$XUI_SERVICE"
-  elif [[ -n "$XUI_CONTAINER" ]]; then
-    docker restart "$XUI_CONTAINER"
+XUI_OUTPUT=""
+if [[ "$XUI_MODE" != "none" ]]; then
+  XUI_ARGS=()
+  [[ "$WITH_BYEDPI" == true ]] && XUI_ARGS+=(--add-byedpi)
+  [[ "$WITH_WARP" == true ]] && XUI_ARGS+=(--add-warp)
+  [[ "$WITH_OPERA_EU" == true ]] && XUI_ARGS+=(--add-opera-eu)
+  [[ "$WITH_OPERA_AM" == true ]] && XUI_ARGS+=(--add-opera-am)
+  if [[ "$XUI_MODE" == "auto" ]]; then
+    [[ "$ENABLE_SNIFFING" == true ]] && XUI_ARGS+=(--enable-sniffing)
+    [[ "$ADD_UDP_RULES" == true ]] && XUI_ARGS+=(--add-udp-rules)
   fi
+
+  if [[ ${#XUI_ARGS[@]} -gt 0 ]]; then
+    fetch_repo_file "scripts/configure_xui.py" /tmp/configure_xui.py
+    XUI_OUTPUT=$(python3 /tmp/configure_xui.py --db "$XUI_DB" "${XUI_ARGS[@]}")
+    echo "$XUI_OUTPUT"
+    rm -f /tmp/configure_xui.py
+    if [[ -n "$XUI_SERVICE" ]]; then
+      systemctl restart "$XUI_SERVICE"
+    elif [[ -n "$XUI_CONTAINER" ]]; then
+      docker restart "$XUI_CONTAINER" >/dev/null
+    fi
+  fi
+else
+  echo -e "${YELLOW}[xui]${NC} Режим --no-xui: база 3X-UI не изменялась."
 fi
 
 # 6. Watchdog
 if [[ "$ENABLE_WATCHDOG" == true ]]; then
-  echo "[watchdog] Установка vpn-watchdog..."
+  echo -e "${CYAN}[watchdog]${NC} Установка vpn-watchdog..."
   mkdir -p /opt/vpn-watchdog /var/lib/vpn-watchdog
   fetch_repo_file "watchdog/watchdog.py" /opt/vpn-watchdog/watchdog.py
   chmod +x /opt/vpn-watchdog/watchdog.py
@@ -252,16 +300,113 @@ with open('/opt/vpn-watchdog/config.json', 'w') as f:
   fetch_repo_file "systemd/vpn-watchdog.timer" /etc/systemd/system/vpn-watchdog.timer
   systemctl daemon-reload
   systemctl enable --now vpn-watchdog.timer
-  echo "[health-check] Первичная проверка здоровья..."
   /usr/bin/python3 /opt/vpn-watchdog/watchdog.py || true
 fi
 
+# 7. Final Smoke Checks & Informative Report
+sleep 2
+fmt_status() {
+  if [[ "$1" == "active" || "$1" == "running" ]]; then
+    echo -e "${GREEN}${1}${NC}"
+  else
+    echo -e "${RED}${1}${NC}"
+  fi
+}
+
 echo ""
-echo "=== Установка завершена ==="
-[[ -n "$XUI_SERVICE" ]] && echo "$XUI_SERVICE: $(systemctl is-active "$XUI_SERVICE" || true)"
-[[ -n "$XUI_CONTAINER" ]] && echo "docker ($XUI_CONTAINER): $(docker inspect -f '{{.State.Status}}' "$XUI_CONTAINER" 2>/dev/null || true)"
-[[ "$WITH_BYEDPI" == true ]] && echo "byedpi (12800): $(systemctl is-active byedpi.service)"
-[[ "$WITH_WARP" == true ]] && echo "warpscout-socks (12802): $(systemctl is-active warpscout-socks.service)"
-[[ "$WITH_OPERA_EU" == true ]] && echo "opera-proxy EU (18080): $(systemctl is-active opera-proxy.service)"
-[[ "$WITH_OPERA_AM" == true ]] && echo "opera-proxy-am AM (18081): $(systemctl is-active opera-proxy-am.service)"
-[[ "$ENABLE_WATCHDOG" == true ]] && echo "vpn-watchdog.timer: $(systemctl is-active vpn-watchdog.timer)"
+echo -e "${BOLD}======================================================================${NC}"
+echo -e "${BOLD}  УСТАНОВКА ЗАВЕРШЕНА (профиль: ${PROFILE_NAME}, 3X-UI: ${XUI_MODE})${NC}"
+echo -e "${BOLD}======================================================================${NC}"
+
+echo -e "\n${BOLD}1. Службы и порты:${NC}"
+if [[ -n "$XUI_SERVICE" ]]; then
+  echo -e "  * ${XUI_SERVICE}: $(fmt_status "$(systemctl is-active "$XUI_SERVICE" || true)") (база: ${XUI_DB})"
+elif [[ -n "$XUI_CONTAINER" ]]; then
+  echo -e "  * docker (${XUI_CONTAINER}): $(fmt_status "$(docker inspect -f '{{.State.Status}}' "$XUI_CONTAINER" 2>/dev/null || true)") (база: ${XUI_DB})"
+fi
+[[ "$WITH_BYEDPI" == true ]] && echo -e "  * byedpi.service:          $(fmt_status "$(systemctl is-active byedpi.service || true)") -> socks5 127.0.0.1:12800"
+[[ "$WITH_WARP" == true ]] && echo -e "  * warpscout-socks.service: $(fmt_status "$(systemctl is-active warpscout-socks.service || true)") -> socks5 127.0.0.1:12802 (${WARP_PROTO^^}, ${BEST_EP})"
+[[ "$WITH_OPERA_EU" == true ]] && echo -e "  * opera-proxy.service:     $(fmt_status "$(systemctl is-active opera-proxy.service || true)") -> http   127.0.0.1:18080 (EU)"
+[[ "$WITH_OPERA_AM" == true ]] && echo -e "  * opera-proxy-am.service:  $(fmt_status "$(systemctl is-active opera-proxy-am.service || true)") -> http   127.0.0.1:18081 (AM)"
+[[ "$ENABLE_WATCHDOG" == true ]] && echo -e "  * vpn-watchdog.timer:      $(fmt_status "$(systemctl is-active vpn-watchdog.timer || true)") -> авто-проверка каждые 3 мин"
+
+echo -e "\n${BOLD}2. Живые тесты (Smoke Checks):${NC}"
+XRAY_BIN="$(find /usr/local/x-ui/bin /app/bin -maxdepth 2 -type f -name 'xray-linux-*' 2>/dev/null | head -n 1 || true)"
+if [[ -n "$XRAY_BIN" ]] && [[ -f /usr/local/x-ui/bin/config.json ]]; then
+  if "$XRAY_BIN" -test -c /usr/local/x-ui/bin/config.json >/dev/null 2>&1; then
+    echo -e "  * Xray config test:        ${GREEN}OK${NC}"
+  else
+    echo -e "  * Xray config test:        ${RED}FAIL${NC} (проверьте $XRAY_BIN -test -c /usr/local/x-ui/bin/config.json)"
+  fi
+fi
+
+if [[ "$WITH_BYEDPI" == true ]]; then
+  BD_RES=$(curl -x socks5h://127.0.0.1:12800 -o /dev/null -s -m 6 -w "%{http_code} %{time_starttransfer}" https://www.youtube.com || echo "000 0")
+  BD_CODE="${BD_RES%% *}"
+  BD_TIME="${BD_RES##* }"
+  if [[ "$BD_CODE" == "200" || "$BD_CODE" == "301" || "$BD_CODE" == "302" ]]; then
+    echo -e "  * ByeDPI (12800 YouTube):  ${GREEN}OK${NC} (HTTP ${BD_CODE}, TTFB ${BD_TIME}s)"
+  else
+    echo -e "  * ByeDPI (12800 YouTube):  ${RED}FAIL${NC} (HTTP ${BD_CODE})"
+  fi
+fi
+
+if [[ "$WITH_WARP" == true ]]; then
+  WP_TRACE=$(curl -x socks5h://127.0.0.1:12802 -s -m 6 https://www.cloudflare.com/cdn-cgi/trace || true)
+  if echo "$WP_TRACE" | grep -q "warp=on"; then
+    WP_IP=$(echo "$WP_TRACE" | grep -m1 '^ip=' | cut -d= -f2)
+    WP_COLO=$(echo "$WP_TRACE" | grep -m1 '^colo=' | cut -d= -f2)
+    echo -e "  * WARP (12802):            ${GREEN}OK${NC} (warp=on, ip=${WP_IP}, colo=${WP_COLO})"
+  else
+    echo -e "  * WARP (12802):            ${RED}FAIL${NC}"
+  fi
+fi
+
+if [[ "$WITH_OPERA_EU" == true ]]; then
+  OE_TRACE=$(curl -x http://127.0.0.1:18080 -s -m 8 https://1.1.1.1/cdn-cgi/trace || true)
+  if echo "$OE_TRACE" | grep -q "^ip="; then
+    OE_IP=$(echo "$OE_TRACE" | grep -m1 '^ip=' | cut -d= -f2)
+    OE_LOC=$(echo "$OE_TRACE" | grep -m1 '^loc=' | cut -d= -f2)
+    echo -e "  * Opera EU (18080):        ${GREEN}OK${NC} (ip=${OE_IP}, loc=${OE_LOC})"
+  else
+    echo -e "  * Opera EU (18080):        ${YELLOW}WARN${NC} (не ответил за 8с — может восстанавливаться через watchdog)"
+  fi
+fi
+
+if [[ "$WITH_OPERA_AM" == true ]]; then
+  OA_TRACE=$(curl -x http://127.0.0.1:18081 -s -m 8 https://1.1.1.1/cdn-cgi/trace || true)
+  if echo "$OA_TRACE" | grep -q "^ip="; then
+    OA_IP=$(echo "$OA_TRACE" | grep -m1 '^ip=' | cut -d= -f2)
+    OA_LOC=$(echo "$OA_TRACE" | grep -m1 '^loc=' | cut -d= -f2)
+    echo -e "  * Opera AM (18081):        ${GREEN}OK${NC} (ip=${OA_IP}, loc=${OA_LOC})"
+  else
+    echo -e "  * Opera AM (18081):        ${YELLOW}WARN${NC} (не ответил за 8с)"
+  fi
+fi
+
+echo -e "\n${BOLD}3. Изменения в 3X-UI:${NC}"
+if [[ "$XUI_MODE" == "none" ]]; then
+  echo "  * База 3X-UI не изменялась (--no-xui). Для ручного подключения в панели 3X-UI (Исходящие / Outbounds):"
+  [[ "$WITH_BYEDPI" == true ]] && echo "    - byeDPI:        protocol=socks, address=127.0.0.1, port=12800"
+  [[ "$WITH_WARP" == true ]] && echo "    - warp-awg-fast: protocol=socks, address=127.0.0.1, port=12802"
+  [[ "$WITH_OPERA_EU" == true ]] && echo "    - opera-eu:      protocol=http,  address=127.0.0.1, port=18080"
+  [[ "$WITH_OPERA_AM" == true ]] && echo "    - opera-am:      protocol=http,  address=127.0.0.1, port=18081"
+else
+  echo "$XUI_OUTPUT" | sed 's/^/  * /'
+fi
+
+echo -e "\n${BOLD}4. Что делать дальше в панели 3X-UI:${NC}"
+echo "  1) Откройте веб-панель 3X-UI и нажмите F5, чтобы обновить интерфейс."
+if [[ "$WITH_WARP" == true ]]; then
+  echo "  2) Чтобы направить основной трафик через WARP — в Настройках Xray -> Исходящие перетащите 'warp-awg-fast' на 1-е место."
+  if [[ "$XUI_MODE" != "auto" ]]; then
+    echo "     Важно: если ставите 12802 первым, добавьте правила 'port 53 -> direct', 'udp/443 -> blocked' и 'udp -> direct' внизу!"
+  fi
+fi
+if [[ "$WITH_BYEDPI" == true ]]; then
+  echo "  3) В Правилах маршрутизации направьте 'geosite:youtube' -> 'byeDPI'."
+fi
+echo -e "\n${BOLD}Полезные команды:${NC}"
+echo "  tail -f /var/log/vpn-watchdog.log"
+echo "  cat /opt/vpn-watchdog/config.json"
+echo -e "${BOLD}======================================================================${NC}"

@@ -37,6 +37,8 @@ curl -fsSL https://raw.githubusercontent.com/fdoo24/xui-proxy-stack/main/install
 ### Доступные флаги `install.sh`
 * `--profile ru` — включает `--with-byedpi --with-warp --with-opera-eu --with-opera-am --enable-watchdog`
 * `--profile foreign` — включает `--with-warp --enable-sniffing --enable-watchdog`
+* `--only-outbounds` — добавить в 3X-UI **только Outbounds**, не трогая правила маршрутизации и `sniffing`
+* `--no-xui` — вообще не менять базу 3X-UI (установить только службы на локальных портах и `vpn-watchdog`)
 * `--with-byedpi` — установить и запустить `byedpi.service` (`127.0.0.1:12800`) + outbound `byeDPI`
 * `--with-warp` — установить `warpscout`, зарегистрировать аккаунт, найти быстрейший эндпоинт и запустить `warpscout-socks.service` (`127.0.0.1:12802`) + outbound `warp-awg-fast`
 * `--with-opera-eu` — установить `opera-proxy` и запустить EU на `127.0.0.1:18080` + outbound `opera-eu`
